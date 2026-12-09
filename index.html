@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1a33" />
+    <title>Frost Dash</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="hud" class="hidden">
+      <div class="pill"><span class="label">Score</span><span id="score">0</span></div>
+      <div class="pill"><span class="label">🎁</span><span id="gifts">0</span></div>
+    </div>
+
+    <div id="menu" class="panel">
+      <h1>Frost Dash</h1>
+      <p class="sub">Skate the frozen river. Dodge snowmen. Grab the gifts.</p>
+      <input id="name" maxlength="12" placeholder="Your name" autocomplete="off" />
+      <button id="start">Skate!</button>
+      <p class="controls">
+        <span class="desk">← → to switch lanes · ↑ / Space to jump · ↓ to duck</span>
+        <span class="touch">Swipe left/right · swipe up to jump · down to duck</span>
+      </p>
+      <h2>Top skaters</h2>
+      <ol id="board-menu" class="board"></ol>
+    </div>
+
+    <div id="over" class="panel hidden">
+      <h1>Wipeout!</h1>
+      <p class="final"><span id="final-score">0</span> points</p>
+      <p id="rank-msg" class="sub"></p>
+      <button id="again">Skate again</button>
+      <h2>Top skaters</h2>
+      <ol id="board-over" class="board"></ol>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
