@@ -10,11 +10,11 @@ import { fetchBoard, submitScore, type Entry } from './leaderboard';
 // ---------- tuning ----------
 const LANE_W = 2.6;
 const LANES = [-LANE_W, 0, LANE_W];
-const START_SPEED = 16;
-const MAX_SPEED = 54;
-const ACCEL = 0.32;
-const LEVEL_SECS = 15; // a new level every 15s of skating
-const MAX_LEVEL_RAMP = 9; // obstacle density/reaction time stop tightening here; speed keeps climbing to MAX_SPEED
+const START_SPEED = 18;
+const EASE_SECS = 30; // speed ramps with an ease-out curve: ~80% of the way to MAX_SPEED by ~45s
+const MAX_SPEED = 62;
+const LEVEL_SECS = 10; // a new level every 10s of skating
+const MAX_LEVEL_RAMP = 7; // obstacle density/reaction time stop tightening here; speed keeps climbing to MAX_SPEED
 const GRAVITY = -28;
 const JUMP_V = 10;
 const DUCK_TIME = 0.75;
@@ -345,6 +345,7 @@ let things: Thing[] = [];
 const snowMat = mat('#f8fbff', { roughness: 0.85 });
 const coal = mat('#111111');
 const carrot = mat('#ff8c1a');
+const evilRed = new THREE.MeshStandardMaterial({ color: '#ff1a1a', emissive: '#ff0000', emissiveIntensity: 1.4 });
 const wood = mat('#7a4b2a', { roughness: 0.9 });
 const candyMat = new THREE.MeshStandardMaterial({ map: candyTex, roughness: 0.35 });
 const garlandMat = mat('#1f7a4d', { roughness: 0.9 });
@@ -353,6 +354,8 @@ const ribbon = new THREE.MeshStandardMaterial({ color: '#ffd166', emissive: '#ff
 
 const sph = (r: number) => new THREE.SphereGeometry(r, 18, 14);
 const geo = {
+  evilEye: sph(0.07), brow: new THREE.BoxGeometry(0.17, 0.04, 0.04), spike: new THREE.ConeGeometry(0.06, 0.7, 6),
+  tooth: new THREE.ConeGeometry(0.03, 0.08, 4), mouth: new THREE.BoxGeometry(0.38, 0.07, 0.04),
   s1: sph(0.75), s2: sph(0.55), s3: sph(0.38), eye: sph(0.05), btn: sph(0.06),
   nose: new THREE.ConeGeometry(0.07, 0.35, 8), hatBrim: new THREE.CylinderGeometry(0.36, 0.36, 0.05, 16),
   hatTop: new THREE.CylinderGeometry(0.24, 0.24, 0.4, 16), log: new THREE.CylinderGeometry(0.38, 0.38, LANE_W * 0.85, 12),
@@ -365,8 +368,23 @@ const geo = {
 function makeSnowman() {
   const g = new THREE.Group();
   g.add(part(geo.s1, snowMat, 0, 0.7, 0), part(geo.s2, snowMat, 0, 1.6, 0), part(geo.s3, snowMat, 0, 2.3, 0));
-  g.add(part(geo.eye, coal, -0.13, 2.4, 0.33), part(geo.eye, coal, 0.13, 2.4, 0.33));
-  for (const y of [1.45, 1.65, 1.85]) g.add(part(geo.btn, coal, 0, y, 0.52));
+  // glowing red eyes, slanted angry brows, jagged teeth and spiky arms
+  g.add(part(geo.evilEye, evilRed, -0.14, 2.4, 0.33), part(geo.evilEye, evilRed, 0.14, 2.4, 0.33));
+  for (const side of [-1, 1]) {
+    const brow = part(geo.brow, coal, side * 0.14, 2.52, 0.35);
+    brow.rotation.z = side * -0.5;
+    g.add(brow);
+    const arm = part(geo.spike, wood, side * 0.75, 1.7, 0);
+    arm.rotation.z = side * -1.9;
+    g.add(arm);
+  }
+  for (let i = -2; i <= 2; i++) {
+    const tooth = part(geo.tooth, snowMat, i * 0.07, 2.2 + (i % 2 ? 0.02 : 0), 0.35);
+    tooth.rotation.x = Math.PI;
+    g.add(tooth);
+  }
+  g.add(part(geo.mouth, coal, 0, 2.22, 0.34));
+  for (const y of [1.45, 1.65, 1.85]) g.add(part(geo.btn, evilRed, 0, y, 0.52));
   const n = part(geo.nose, carrot, 0, 2.3, 0.5);
   n.rotation.x = Math.PI / 2;
   g.add(n, part(geo.hatBrim, coal, 0, 2.62, 0), part(geo.hatTop, coal, 0, 2.84, 0));
@@ -425,11 +443,13 @@ function add(kind: Kind, lane: number, z: number) {
 }
 
 let nextRowZ = -45;
+let lastWasWall = false;
 function spawnRow(z: number) {
   const d = difficulty();
-  // Wall rows (all 3 lanes blocked, one of them jumpable or duckable) appear from level 3 on.
-  const wall = level() >= 3 && Math.random() < 0.3 * d;
-  const count = wall ? 3 : Math.random() < 0.25 + 0.6 * d ? 2 : 1;
+  // Wall rows (all 3 lanes blocked, one of them jumpable or duckable) appear from level 2 on.
+  const wall = !lastWasWall && level() >= 2 && Math.random() < 0.35 * d;
+  lastWasWall = wall; // never two walls back to back
+  const count = wall ? 3 : Math.random() < 0.3 + 0.6 * d ? 2 : 1;
   const blocked = new Set<number>();
   while (blocked.size < count) blocked.add(Math.floor(Math.random() * 3));
   const escape = wall ? Math.floor(Math.random() * 3) : -1;
@@ -506,6 +526,7 @@ function resetWorld() {
   shownLevel = 1;
   ui.level.textContent = '1';
   nextRowZ = -45;
+  lastWasWall = false;
   skater.rotation.set(0, Math.PI, 0);
   body.scale.set(1, 1, 1);
 }
@@ -615,7 +636,7 @@ function update(dt: number) {
   const t = performance.now() / 1000;
   if (state === 'playing') {
     elapsed += dt;
-    speed = Math.min(MAX_SPEED, START_SPEED + elapsed * ACCEL);
+    speed = START_SPEED + (MAX_SPEED - START_SPEED) * (1 - Math.exp(-elapsed / EASE_SECS));
     pz -= speed * dt;
     px += (LANES[lane] - px) * Math.min(1, dt * 14);
     vy += GRAVITY * dt;
@@ -625,8 +646,8 @@ function update(dt: number) {
 
     while (nextRowZ > pz - SPAN()) {
       spawnRow(nextRowZ);
-      // reaction time between rows shrinks from ~1.35s to ~0.75s across the levels
-      nextRowZ -= speed * (1.35 - 0.6 * difficulty()) + 4;
+      // reaction time between rows shrinks from ~1.2s to ~0.7s across the levels
+      nextRowZ -= speed * (1.2 - 0.5 * difficulty()) + 4;
     }
 
     // collisions

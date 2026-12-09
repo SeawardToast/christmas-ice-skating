@@ -4,7 +4,7 @@
 
 const BOARD_KEY = 'frostdash:board';
 const TOP_N = 10;
-const MAX_POINTS_PER_SEC = 150; // top speed is ~42 m/s plus gifts; anything above this is not a real run
+const MAX_POINTS_PER_SEC = 200; // top speed is ~62 m/s plus up to ~85/s of gifts; anything above this is not a real run
 
 const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
 const token = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
