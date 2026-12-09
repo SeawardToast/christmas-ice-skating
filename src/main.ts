@@ -6,6 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { fetchBoard, submitScore, type Entry } from './leaderboard';
+import { createTrack, TURN_BONUS, type CornerKind, type Dir } from './track';
 
 // ---------- tuning ----------
 const LANE_W = 2.6;
@@ -20,6 +21,7 @@ const JUMP_V = 10;
 const DUCK_TIME = 0.75;
 const GIFT_POINTS = 25;
 const SPAWN_AHEAD = 150;
+const SWING_SECS = 0.35; // camera swing at a turn
 
 // ---------- renderer / scene ----------
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -130,123 +132,209 @@ const candyTex = canvasTex(128, (g, s) => {
 // ---------- static world ----------
 const TRACK_LEN = 400;
 const TILE = TRACK_LEN / 40; // texture tile length, used to snap ground without visible sliding
+const ROAD_HALF = LANE_W * 1.65 + 0.4; // centre line of the side banks
+renderer.localClippingEnabled = true;
 
-const ice = new THREE.Mesh(
-  new THREE.PlaneGeometry(LANE_W * 3.3, TRACK_LEN),
-  new THREE.MeshStandardMaterial({ map: iceTex, roughness: 0.12, metalness: 0.05, color: '#cfe6ff' }),
-);
-ice.rotation.x = -Math.PI / 2;
-ice.receiveShadow = true;
-scene.add(ice);
-
-const snowGround = new THREE.Mesh(
-  new THREE.PlaneGeometry(120, TRACK_LEN),
-  new THREE.MeshStandardMaterial({ map: snowTex, roughness: 0.95 }),
-);
-snowGround.rotation.x = -Math.PI / 2;
-snowGround.position.y = -0.02;
-snowGround.receiveShadow = true;
-scene.add(snowGround);
-
-const bankGeo = new THREE.CylinderGeometry(0.7, 0.9, TRACK_LEN, 10, 1, false, 0, Math.PI);
-const bankMat = new THREE.MeshStandardMaterial({ color: '#d6e2f5', roughness: 0.9 });
-const banks = [-1, 1].map((side) => {
-  const b = new THREE.Mesh(bankGeo, bankMat);
-  b.rotation.x = Math.PI / 2;
-  b.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
-  b.position.set(side * (LANE_W * 1.65 + 0.4), 0, 0);
-  b.scale.set(1, 1, 0.55);
-  b.receiveShadow = true;
-  scene.add(b);
-  return b;
-});
-
-// moon
+// sky: swings with the camera at turns
+const sky = new THREE.Group();
 const moon = new THREE.Mesh(new THREE.SphereGeometry(7, 32, 16), new THREE.MeshBasicMaterial({ color: '#fff6d8', fog: false }));
-scene.add(moon);
+moon.position.set(-60, 95, -260);
+sky.add(moon);
+sky.add(
+  (() => {
+    const n = 600;
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI - Math.PI / 2;
+      const r = 250;
+      pos[i * 3] = Math.sin(a) * r;
+      pos[i * 3 + 1] = 40 + Math.random() * 160;
+      pos[i * 3 + 2] = -Math.cos(a) * r;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    return new THREE.Points(g, new THREE.PointsMaterial({ color: '#ffffff', size: 1.4, fog: false, sizeAttenuation: true }));
+  })(),
+);
+scene.add(sky);
 
-// stars
-const stars = (() => {
-  const n = 600;
-  const pos = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    const a = Math.random() * Math.PI - Math.PI / 2;
-    const r = 250;
-    pos[i * 3] = Math.sin(a) * r;
-    pos[i * 3 + 1] = 40 + Math.random() * 160;
-    pos[i * 3 + 2] = -Math.cos(a) * r;
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const p = new THREE.Points(g, new THREE.PointsMaterial({ color: '#ffffff', size: 1.4, fog: false, sizeAttenuation: true }));
-  scene.add(p);
-  return p;
-})();
-
-// ---------- recycled scenery: pines + fairy lights ----------
+// ---------- recycled scenery: ice, banks, pines + fairy lights ----------
 const TREE_COUNT = 70;
 const TREE_SPAN = 210;
+const BULB_COUNT = 120;
+const BULB_GAP = 3.5;
 const coneGeo = new THREE.ConeGeometry(1, 1.6, 8);
 const trunkGeo = new THREE.CylinderGeometry(0.18, 0.24, 1, 6);
-const foliage = new THREE.InstancedMesh(coneGeo, new THREE.MeshStandardMaterial({ color: '#1f5f4a', roughness: 0.8 }), TREE_COUNT * 3);
-const snowcaps = new THREE.InstancedMesh(coneGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }), TREE_COUNT);
-const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: '#5b3a24' }), TREE_COUNT);
-foliage.castShadow = snowcaps.castShadow = true;
-scene.add(foliage, snowcaps, trunks);
-
-type Tree = { x: number; z: number; s: number };
-const trees: Tree[] = [];
+const bankGeo = new THREE.CylinderGeometry(0.7, 0.9, TRACK_LEN, 10, 1, false, 0, Math.PI);
+const bulbGeo = new THREE.SphereGeometry(0.12, 8, 6);
+const bulbColors = ['#ff4d6d', '#ffd166', '#06d6a0', '#4cc9f0', '#f72585'].map((c) => new THREE.Color(c).multiplyScalar(2.2));
 const m4 = new THREE.Matrix4();
 const q = new THREE.Quaternion();
 const v = new THREE.Vector3();
 const sv = new THREE.Vector3();
 
-function placeTree(i: number) {
-  const t = trees[i];
-  for (let k = 0; k < 3; k++) {
-    const w = t.s * (1.5 - k * 0.38);
-    v.set(t.x, t.s * (1.1 + k * 0.95), t.z);
-    sv.set(w, t.s * 1.1, w);
-    foliage.setMatrixAt(i * 3 + k, m4.compose(v, q, sv));
+type Tree = { x: number; z: number; s: number };
+
+/**
+ * One frame's worth of world scenery (everything that runs along the track). A turn keeps the world axis-aligned:
+ * the scenery of the finished segment is swung away and a fresh one takes over (ADR 0001). `clip` hides whatever
+ * lies beyond the end of the segment (before the corner / after it).
+ */
+function makeScenery() {
+  const group = new THREE.Group();
+  const clip = new THREE.Plane(new THREE.Vector3(0, 0, 1), 1e6); // far away: clips nothing until a corner is set
+  const clipped = <T extends THREE.Material>(m: T) => {
+    m.clippingPlanes = [clip];
+    return m;
+  };
+
+  const ice = new THREE.Mesh(
+    new THREE.PlaneGeometry(LANE_W * 3.3, TRACK_LEN),
+    clipped(new THREE.MeshStandardMaterial({ map: iceTex, roughness: 0.12, metalness: 0.05, color: '#cfe6ff' })),
+  );
+  ice.rotation.x = -Math.PI / 2;
+  ice.receiveShadow = true;
+
+  const snowGround = new THREE.Mesh(
+    new THREE.PlaneGeometry(120, TRACK_LEN),
+    new THREE.MeshStandardMaterial({ map: snowTex, roughness: 0.95 }),
+  );
+  snowGround.rotation.x = -Math.PI / 2;
+  snowGround.receiveShadow = true;
+
+  const bankMat = clipped(new THREE.MeshStandardMaterial({ color: '#d6e2f5', roughness: 0.9 }));
+  const banks = [-1, 1].map((side) => {
+    const b = new THREE.Mesh(bankGeo, bankMat);
+    b.rotation.x = Math.PI / 2;
+    b.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
+    b.position.set(side * ROAD_HALF, 0, 0);
+    b.scale.set(1, 1, 0.55);
+    b.receiveShadow = true;
+    return b;
+  });
+
+  const foliage = new THREE.InstancedMesh(coneGeo, clipped(new THREE.MeshStandardMaterial({ color: '#1f5f4a', roughness: 0.8 })), TREE_COUNT * 3);
+  const snowcaps = new THREE.InstancedMesh(coneGeo, clipped(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 })), TREE_COUNT);
+  const trunks = new THREE.InstancedMesh(trunkGeo, clipped(new THREE.MeshStandardMaterial({ color: '#5b3a24' })), TREE_COUNT);
+  foliage.castShadow = snowcaps.castShadow = true;
+  foliage.frustumCulled = snowcaps.frustumCulled = trunks.frustumCulled = false;
+
+  const bulbs = new THREE.InstancedMesh(bulbGeo, clipped(new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false })), BULB_COUNT);
+  bulbs.frustumCulled = false;
+  for (let i = 0; i < BULB_COUNT; i++) bulbs.setColorAt(i, bulbColors[i % bulbColors.length]);
+
+  const cornerSet = new THREE.Group();
+  group.add(ice, snowGround, ...banks, foliage, snowcaps, trunks, bulbs, cornerSet);
+
+  const trees: Tree[] = [];
+  const bulbZ: number[] = [];
+  let zone: number | null = null; // z of the corner: keep trees and fairy lights off the side road
+
+  function placeTree(i: number) {
+    const t = trees[i];
+    if (zone !== null && Math.abs(t.z - zone) < 7.5) t.z = zone + (t.z > zone ? 1 : -1) * (7.5 + Math.random() * 2);
+    for (let k = 0; k < 3; k++) {
+      const w = t.s * (1.5 - k * 0.38);
+      v.set(t.x, t.s * (1.1 + k * 0.95), t.z);
+      sv.set(w, t.s * 1.1, w);
+      foliage.setMatrixAt(i * 3 + k, m4.compose(v, q, sv));
+    }
+    v.set(t.x, t.s * 3.55, t.z);
+    sv.set(t.s * 0.42, t.s * 0.45, t.s * 0.42);
+    snowcaps.setMatrixAt(i, m4.compose(v, q, sv));
+    v.set(t.x, t.s * 0.5, t.z);
+    sv.set(t.s, t.s, t.s);
+    trunks.setMatrixAt(i, m4.compose(v, q, sv));
+    foliage.instanceMatrix.needsUpdate = snowcaps.instanceMatrix.needsUpdate = trunks.instanceMatrix.needsUpdate = true;
   }
-  v.set(t.x, t.s * 3.55, t.z);
-  sv.set(t.s * 0.42, t.s * 0.45, t.s * 0.42);
-  snowcaps.setMatrixAt(i, m4.compose(v, q, sv));
-  v.set(t.x, t.s * 0.5, t.z);
-  sv.set(t.s, t.s, t.s);
-  trunks.setMatrixAt(i, m4.compose(v, q, sv));
-  foliage.instanceMatrix.needsUpdate = snowcaps.instanceMatrix.needsUpdate = trunks.instanceMatrix.needsUpdate = true;
-}
+  function placeBulb(i: number) {
+    const side = i % 2 ? 1 : -1;
+    const z = bulbZ[i];
+    v.set(side * ROAD_HALF, 0.55 + Math.sin(z * 0.9) * 0.12, z);
+    const gap = zone !== null && Math.abs(z - zone) < ROAD_HALF + 0.3; // leave the side road open
+    sv.setScalar(gap ? 0 : 1);
+    bulbs.setMatrixAt(i, m4.compose(v, q, sv));
+    bulbs.instanceMatrix.needsUpdate = true;
+  }
 
-for (let i = 0; i < TREE_COUNT; i++) {
-  const side = i % 2 ? 1 : -1;
-  trees.push({ x: side * (6.5 + Math.random() * 18), z: -(i / TREE_COUNT) * TREE_SPAN + 20, s: 0.8 + Math.random() * 0.9 });
-  placeTree(i);
-}
+  return {
+    group,
+    clip,
 
-const BULB_COUNT = 120;
-const BULB_GAP = 3.5;
-const bulbs = new THREE.InstancedMesh(
-  new THREE.SphereGeometry(0.12, 8, 6),
-  new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }),
-  BULB_COUNT,
-);
-const bulbColors = ['#ff4d6d', '#ffd166', '#06d6a0', '#4cc9f0', '#f72585'].map((c) => new THREE.Color(c).multiplyScalar(2.2));
-const bulbZ: number[] = [];
-function placeBulb(i: number) {
-  const side = i % 2 ? 1 : -1;
-  const z = bulbZ[i];
-  v.set(side * (LANE_W * 1.65 + 0.4), 0.55 + Math.sin(z * 0.9) * 0.12, z);
-  sv.set(1, 1, 1);
-  bulbs.setMatrixAt(i, m4.compose(v, q, sv));
-  bulbs.instanceMatrix.needsUpdate = true;
+    /** (Re)seed everything around the skater at pz. `cornerZ`: a corner already known to be there. */
+    reset(pz: number, cornerZ: number | null) {
+      zone = cornerZ;
+      cornerSet.clear();
+      trees.length = 0;
+      bulbZ.length = 0;
+      for (let i = 0; i < TREE_COUNT; i++) {
+        trees.push({ x: (i % 2 ? 1 : -1) * (6.5 + Math.random() * 18), z: pz - (i / TREE_COUNT) * TREE_SPAN + 20, s: 0.8 + Math.random() * 0.9 });
+        placeTree(i);
+      }
+      for (let i = 0; i < BULB_COUNT; i++) {
+        bulbZ.push(pz + 10 - Math.floor(i / 2) * BULB_GAP);
+        placeBulb(i);
+      }
+      ice.position.set(0, 0, pz);
+      snowGround.position.set(0, -0.02, pz);
+    },
+
+    /** Build the corner set piece: dead-end wall, arrows and the side road(s). */
+    setCorner(z: number, kind: CornerKind) {
+      zone = z;
+      cornerSet.clear();
+      const wallZ = z - ROAD_HALF - 0.45;
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HALF * 2 + 2, 2.4, 0.7), new THREE.MeshStandardMaterial({ map: candyTex, roughness: 0.5 }));
+      wall.position.set(0, 1.2, wallZ);
+      wall.castShadow = true;
+      cornerSet.add(wall);
+      const dirs: Dir[] = kind === 'L' ? [-1] : kind === 'R' ? [1] : [-1, 1];
+      const arrowMat = new THREE.MeshBasicMaterial({ color: '#ffd166', toneMapped: false });
+      const stubTex = iceTex.clone();
+      stubTex.repeat.set(1, 6);
+      stubTex.needsUpdate = true;
+      const stubMat = new THREE.MeshStandardMaterial({ map: stubTex, roughness: 0.12, metalness: 0.05, color: '#cfe6ff' });
+      for (const d of dirs) {
+        const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.7, 1.4, 3), arrowMat);
+        arrow.rotation.z = -d * (Math.PI / 2);
+        arrow.position.set(d * 2.6, 1.3, wallZ + 0.45);
+        cornerSet.add(arrow);
+        const stub = new THREE.Group();
+        const strip = new THREE.Mesh(new THREE.PlaneGeometry(LANE_W * 3.3, 60), stubMat);
+        strip.rotation.x = -Math.PI / 2;
+        strip.receiveShadow = true;
+        stub.add(strip);
+        stub.rotation.y = Math.PI / 2;
+        stub.position.set(d * (ROAD_HALF + 30), 0.004, z);
+        cornerSet.add(stub);
+      }
+      for (let i = 0; i < TREE_COUNT; i++) placeTree(i);
+      for (let i = 0; i < BULB_COUNT; i++) placeBulb(i);
+    },
+
+    update(pz: number) {
+      const snap = Math.round(pz / TILE) * TILE;
+      ice.position.z = snap - TRACK_LEN / 2 + 30;
+      snowGround.position.z = ice.position.z;
+      for (const b of banks) b.position.z = ice.position.z;
+      for (let i = 0; i < TREE_COUNT; i++) {
+        if (trees[i].z > pz + 25) {
+          trees[i].z -= TREE_SPAN;
+          trees[i].x = (i % 2 ? 1 : -1) * (6.5 + Math.random() * 18);
+          placeTree(i);
+        }
+      }
+      const bulbSpan = (BULB_COUNT / 2) * BULB_GAP;
+      for (let i = 0; i < BULB_COUNT; i++) {
+        if (bulbZ[i] > pz + 12) {
+          bulbZ[i] -= bulbSpan;
+          placeBulb(i);
+        }
+      }
+    },
+  };
 }
-for (let i = 0; i < BULB_COUNT; i++) {
-  bulbZ.push(10 - Math.floor(i / 2) * BULB_GAP);
-  bulbs.setColorAt(i, bulbColors[i % bulbColors.length]);
-  placeBulb(i);
-}
-scene.add(bulbs);
+type Scenery = ReturnType<typeof makeScenery>;
 
 // ---------- snowfall ----------
 const FLAKES = isTouch ? 900 : 1800;
@@ -438,8 +526,80 @@ function add(kind: Kind, lane: number, z: number) {
   const x = LANES[lane];
   mesh.position.x = x;
   mesh.position.z = z;
-  scene.add(mesh);
+  rigCur.things.add(mesh);
   things.push({ kind, mesh, x, z });
+}
+
+// ---------- track: segments, corners and the rotating frame (ADR 0001) ----------
+type Rig = { root: THREE.Group; inner: THREE.Group; things: THREE.Group; scenery: Scenery; keep: THREE.Plane | null };
+function makeRig(): Rig {
+  const root = new THREE.Group(); // rotates about the corner point
+  const inner = new THREE.Group(); // keeps its contents in world coordinates
+  const things = new THREE.Group();
+  const scenery = makeScenery();
+  inner.add(scenery.group, things);
+  root.add(inner);
+  scene.add(root);
+  return { root, inner, things, scenery, keep: null };
+}
+let rigCur = makeRig();
+let rigOld = makeRig();
+rigCur.scenery.reset(0, null);
+rigOld.scenery.reset(0, null);
+rigOld.root.visible = false;
+const track = createTrack();
+let swingT = 1; // 0..1 progress of the camera swing; 1 = idle
+let swingAngle = 0; // +90° for a left turn, -90° for a right turn
+let skyBase = 0;
+const pivot = new THREE.Vector3();
+
+const distanceAt = (t: number) => START_SPEED * t + (MAX_SPEED - START_SPEED) * (t - EASE_SECS * (1 - Math.exp(-t / EASE_SECS)));
+const speedAt = (t: number) => START_SPEED + (MAX_SPEED - START_SPEED) * (1 - Math.exp(-t / EASE_SECS));
+
+function setPivot(rig: Rig, p: THREE.Vector3) {
+  rig.root.position.copy(p);
+  rig.inner.position.copy(p).negate();
+}
+
+function planCorner() {
+  const c = track.schedule(pz, elapsed, difficulty(), distanceAt, speedAt);
+  rigCur.scenery.setCorner(c.z, c.kind);
+  rigCur.keep = new THREE.Plane(new THREE.Vector3(0, 0, 1), -(c.z - ROAD_HALF - 0.1)); // keep z >= end of the segment
+}
+
+function performTurn(d: Dir, cornerZ: number) {
+  const prev = rigCur;
+  rigCur = rigOld;
+  rigOld = prev;
+  things = []; // the old segment's obstacles go with it
+  pivot.set(0, 0, cornerZ);
+  setPivot(rigOld, pivot);
+  setPivot(rigCur, pivot);
+  rigCur.root.visible = true;
+  rigCur.things.clear();
+  rigCur.scenery.reset(pz, cornerZ);
+  rigCur.keep = new THREE.Plane(new THREE.Vector3(0, 0, -1), cornerZ + ROAD_HALF + 0.1); // keep z <= start of the segment
+  swingAngle = d < 0 ? Math.PI / 2 : -Math.PI / 2;
+  swingT = 0;
+  pz = cornerZ;
+  nextRowZ = pz - speed * 0.9 - 25; // breathing room after the corner
+  lastWasWall = false;
+  planCorner();
+  ui.toast.textContent = `Turn! +${TURN_BONUS}`;
+  ui.toast.classList.remove('show');
+  void ui.toast.offsetWidth;
+  ui.toast.classList.add('show');
+}
+
+function applySwing() {
+  const k = swingT >= 1 ? 1 : swingT * swingT * (3 - 2 * swingT);
+  rigOld.root.rotation.y = -swingAngle * k;
+  rigCur.root.rotation.y = swingT >= 1 ? 0 : swingAngle * (1 - k);
+  sky.rotation.y = skyBase - (swingT >= 1 ? 0 : swingAngle * k);
+  for (const rig of [rigCur, rigOld]) {
+    rig.root.updateMatrixWorld(true);
+    if (rig.keep) rig.scenery.clip.copy(rig.keep).applyMatrix4(rig.inner.matrixWorld);
+  }
 }
 
 let nextRowZ = -45;
@@ -490,12 +650,12 @@ let playerName = '';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const ui = {
-  hud: $('hud'), level: $('level'), toast: $('toast'), score: $('score'), gifts: $('gifts'), menu: $('menu'), over: $('over'),
+  hud: $('hud'), level: $('level'), toast: $('toast'), turn: $('turn'), score: $('score'), gifts: $('gifts'), menu: $('menu'), over: $('over'),
   name: $<HTMLInputElement>('name'), start: $('start'), again: $('again'),
   finalScore: $('final-score'), rankMsg: $('rank-msg'), boardMenu: $('board-menu'), boardOver: $('board-over'),
 };
 
-const score = () => Math.floor(-pz) + gifts * GIFT_POINTS;
+const score = () => Math.floor(-pz) + gifts * GIFT_POINTS + track.turns * TURN_BONUS;
 
 function renderBoard(el: HTMLElement, top: Entry[], me?: string) {
   if (!top.length) {
@@ -518,8 +678,21 @@ function renderBoard(el: HTMLElement, top: Entry[], me?: string) {
 }
 
 function resetWorld() {
-  for (const t of things) scene.remove(t.mesh);
   things = [];
+  for (const rig of [rigCur, rigOld]) {
+    rig.things.clear();
+    rig.root.position.set(0, 0, 0);
+    rig.inner.position.set(0, 0, 0);
+    rig.root.rotation.y = 0;
+    rig.keep = null;
+    rig.scenery.clip.set(new THREE.Vector3(0, 0, 1), 1e6);
+  }
+  rigOld.root.visible = false;
+  rigCur.root.visible = true;
+  swingT = 1;
+  swingAngle = 0;
+  skyBase = 0;
+  track.reset();
   speed = START_SPEED;
   lane = 1;
   px = pz = py = vy = duck = gifts = elapsed = crashT = 0;
@@ -527,6 +700,8 @@ function resetWorld() {
   ui.level.textContent = '1';
   nextRowZ = -45;
   lastWasWall = false;
+  rigCur.scenery.reset(0, null);
+  planCorner();
   skater.rotation.set(0, Math.PI, 0);
   body.scale.set(1, 1, 1);
 }
@@ -575,8 +750,11 @@ fetchBoard().then((top) => renderBoard(ui.boardMenu, top));
 // ---------- input ----------
 function act(a: 'left' | 'right' | 'jump' | 'duck') {
   if (state !== 'playing') return;
-  if (a === 'left') lane = Math.max(0, lane - 1);
-  if (a === 'right') lane = Math.min(2, lane + 1);
+  if (a === 'left' || a === 'right') {
+    const d: Dir = a === 'left' ? -1 : 1;
+    // in the turn window an input towards an open side of the corner queues a turn; otherwise it switches lanes
+    if (track.press(d, pz, speed) === 'lane') lane = Math.max(0, Math.min(2, lane + d));
+  }
   if (a === 'jump' && py <= 0.001) {
     vy = JUMP_V;
     duck = 0;
@@ -644,7 +822,17 @@ function update(dt: number) {
     if (py === 0) vy = 0;
     duck = Math.max(0, duck - dt);
 
+    const cornerZ = track.corner?.z ?? 0;
+    const arrival = track.arrive(pz);
+    if (arrival === 'crash') {
+      pz = cornerZ - 3.5; // slam into the boards at the end of the segment
+      state = 'crashing';
+      crashT = 0;
+    } else if (arrival !== null) performTurn(arrival, cornerZ);
+
     while (nextRowZ > pz - SPAN()) {
+      const c = track.corner;
+      if (c && nextRowZ < c.z + c.clearDist) break; // clear run-up to the corner
       spawnRow(nextRowZ);
       // reaction time between rows shrinks from ~1.2s to ~0.7s across the levels
       nextRowZ -= speed * (1.2 - 0.5 * difficulty()) + 4;
@@ -671,6 +859,15 @@ function update(dt: number) {
         break;
       }
     }
+    const c = track.corner;
+    const open = !!c && track.inWindow(pz, speed);
+    ui.turn.classList.toggle('show', open);
+    ui.turn.classList.toggle('done', open && track.queued !== 0);
+    if (open && c) {
+      const left = c.kind !== 'R';
+      const right = c.kind !== 'L';
+      ui.turn.textContent = track.queued ? 'GO ✓' : `${left ? '◀ ' : ''}TURN${right ? ' ▶' : ''}`;
+    }
     ui.score.textContent = score().toLocaleString();
     ui.gifts.textContent = String(gifts);
     if (level() !== shownLevel) {
@@ -683,6 +880,7 @@ function update(dt: number) {
     }
   } else if (state === 'crashing') {
     crashT += dt;
+    ui.turn.classList.remove('show');
     skater.rotation.x = Math.min(1.4, crashT * 5);
     skater.position.y = Math.max(0, 0.6 - crashT * 2);
     if (crashT > 0.9) gameOver();
@@ -695,7 +893,7 @@ function update(dt: number) {
   // despawn things behind / animate gifts
   things = things.filter((th) => {
     if (th.z > pz + 14) {
-      scene.remove(th.mesh);
+      th.mesh.removeFromParent();
       return false;
     }
     if (th.kind === 'gift') {
@@ -703,7 +901,7 @@ function update(dt: number) {
         th.mesh.position.y += dt * 8;
         th.mesh.scale.multiplyScalar(1 - dt * 6);
         if (th.mesh.scale.x < 0.05) {
-          scene.remove(th.mesh);
+          th.mesh.removeFromParent();
           return false;
         }
       } else {
@@ -730,7 +928,7 @@ function update(dt: number) {
     armR.rotation.z = 0.4;
     body.rotation.z = s * 0.08;
     const lean = (LANES[lane] - px) * 0.12;
-    skater.rotation.z = state === 'playing' ? -lean : 0;
+    skater.rotation.z = (state === 'playing' ? -lean : 0) + Math.sign(swingAngle) * 0.35 * Math.sin(Math.PI * Math.min(1, swingT));
     skater.rotation.x = airborne ? -0.15 : 0.12;
     const targetSquash = duck > 0 ? 0.55 : 1;
     body.scale.y += (targetSquash - body.scale.y) * Math.min(1, dt * 18);
@@ -744,28 +942,19 @@ function update(dt: number) {
   shadowBlob.scale.setScalar(1 - Math.min(0.6, py * 0.25));
 
   // world follows the player
-  const snap = Math.round(pz / TILE) * TILE;
-  ice.position.z = snowGround.position.z = snap - TRACK_LEN / 2 + 30;
-  for (const b of banks) b.position.z = snap - TRACK_LEN / 2 + 30;
-  moon.position.set(-60, 95, pz - 260);
-  stars.position.z = pz;
   moonLight.position.set(px + 6, 14, pz + 8);
   moonLight.target.position.set(px, 0, pz - 4);
-
-  for (let i = 0; i < TREE_COUNT; i++) {
-    if (trees[i].z > pz + 25) {
-      trees[i].z -= TREE_SPAN;
-      trees[i].x = (i % 2 ? 1 : -1) * (6.5 + Math.random() * 18);
-      placeTree(i);
+  rigCur.scenery.update(pz);
+  sky.position.set(0, 0, pz);
+  if (swingT < 1) {
+    swingT = Math.min(1, swingT + dt / SWING_SECS);
+    if (swingT >= 1) {
+      skyBase -= swingAngle;
+      rigOld.root.visible = false;
+      rigOld.things.clear();
     }
   }
-  const bulbSpan = (BULB_COUNT / 2) * BULB_GAP;
-  for (let i = 0; i < BULB_COUNT; i++) {
-    if (bulbZ[i] > pz + 12) {
-      bulbZ[i] -= bulbSpan;
-      placeBulb(i);
-    }
-  }
+  applySwing();
 
   const fall = dt * 2.2;
   for (let i = 0; i < FLAKES; i++) {

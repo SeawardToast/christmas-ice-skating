@@ -130,6 +130,23 @@ button:active { transform: translateY(3px); box-shadow: 0 3px 0 #8e1426; }
 .board .n { opacity: 0.6; width: 28px; display: inline-block; }
 .board .empty { justify-content: center; opacity: 0.6; }
 
+#turn {
+  position: fixed;
+  top: 40%;
+  left: 0; right: 0;
+  text-align: center;
+  font-size: 44px;
+  font-weight: 700;
+  color: var(--gold);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+  opacity: 0;
+  letter-spacing: 0.1em;
+}
+#turn.show { opacity: 1; animation: pulse 0.5s ease-in-out infinite alternate; }
+#turn.done { color: #7dffb0; animation: none; }
+@keyframes pulse { to { transform: scale(1.12); } }
+
 #toast {
   position: fixed;
   top: 28%;
