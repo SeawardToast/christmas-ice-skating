@@ -31,6 +31,7 @@ html, body {
   left: 0; right: 0;
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   padding: 0 16px;
   pointer-events: none;
 }
@@ -128,3 +129,24 @@ button:active { transform: translateY(3px); box-shadow: 0 3px 0 #8e1426; }
 .board li.me { background: rgba(255, 200, 87, 0.25); }
 .board .n { opacity: 0.6; width: 28px; display: inline-block; }
 .board .empty { justify-content: center; opacity: 0.6; }
+
+#toast {
+  position: fixed;
+  top: 28%;
+  left: 0; right: 0;
+  text-align: center;
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--gold);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  opacity: 0;
+}
+#toast.show { animation: toast 1.6s ease-out; }
+@keyframes toast {
+  0% { opacity: 0; transform: scale(0.7); }
+  15% { opacity: 1; transform: scale(1.08); }
+  30% { transform: scale(1); }
+  80% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-20px); }
+}

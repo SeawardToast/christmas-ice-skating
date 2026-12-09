@@ -11,8 +11,10 @@ import { fetchBoard, submitScore, type Entry } from './leaderboard';
 const LANE_W = 2.6;
 const LANES = [-LANE_W, 0, LANE_W];
 const START_SPEED = 16;
-const MAX_SPEED = 42;
-const ACCEL = 0.35;
+const MAX_SPEED = 54;
+const ACCEL = 0.32;
+const LEVEL_SECS = 15; // a new level every 15s of skating
+const MAX_LEVEL_RAMP = 9; // obstacle density/reaction time stop tightening here; speed keeps climbing to MAX_SPEED
 const GRAVITY = -28;
 const JUMP_V = 10;
 const DUCK_TIME = 0.75;
@@ -424,12 +426,21 @@ function add(kind: Kind, lane: number, z: number) {
 
 let nextRowZ = -45;
 function spawnRow(z: number) {
+  const d = difficulty();
+  // Wall rows (all 3 lanes blocked, one of them jumpable or duckable) appear from level 3 on.
+  const wall = level() >= 3 && Math.random() < 0.3 * d;
+  const count = wall ? 3 : Math.random() < 0.25 + 0.6 * d ? 2 : 1;
   const blocked = new Set<number>();
-  const count = Math.random() < 0.45 + Math.min(0.3, speed / 140) ? 2 : 1;
   while (blocked.size < count) blocked.add(Math.floor(Math.random() * 3));
+  const escape = wall ? Math.floor(Math.random() * 3) : -1;
   for (const lane of blocked) {
+    if (lane === escape) {
+      add(Math.random() < 0.5 ? 'log' : 'garland', lane, z);
+      continue;
+    }
     const r = Math.random();
-    add(r < 0.45 ? 'snowman' : r < 0.75 ? 'log' : 'garland', lane, z);
+    // snowmen (dodge only) get more common as it gets harder
+    add(r < 0.35 + 0.25 * d ? 'snowman' : r < 0.75 + 0.1 * d ? 'log' : 'garland', lane, z);
   }
   if (Math.random() < 0.65) {
     const free = [0, 1, 2].filter((l) => !blocked.has(l));
@@ -450,13 +461,16 @@ let vy = 0;
 let duck = 0;
 let gifts = 0;
 let elapsed = 0;
+let shownLevel = 1;
+const level = () => 1 + Math.floor(elapsed / LEVEL_SECS);
+const difficulty = () => Math.min(1, (level() - 1) / (MAX_LEVEL_RAMP - 1));
 let crashT = 0;
 let stride = 0;
 let playerName = '';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const ui = {
-  hud: $('hud'), score: $('score'), gifts: $('gifts'), menu: $('menu'), over: $('over'),
+  hud: $('hud'), level: $('level'), toast: $('toast'), score: $('score'), gifts: $('gifts'), menu: $('menu'), over: $('over'),
   name: $<HTMLInputElement>('name'), start: $('start'), again: $('again'),
   finalScore: $('final-score'), rankMsg: $('rank-msg'), boardMenu: $('board-menu'), boardOver: $('board-over'),
 };
@@ -489,6 +503,8 @@ function resetWorld() {
   speed = START_SPEED;
   lane = 1;
   px = pz = py = vy = duck = gifts = elapsed = crashT = 0;
+  shownLevel = 1;
+  ui.level.textContent = '1';
   nextRowZ = -45;
   skater.rotation.set(0, Math.PI, 0);
   body.scale.set(1, 1, 1);
@@ -609,7 +625,8 @@ function update(dt: number) {
 
     while (nextRowZ > pz - SPAN()) {
       spawnRow(nextRowZ);
-      nextRowZ -= speed * 0.9 + 7;
+      // reaction time between rows shrinks from ~1.35s to ~0.75s across the levels
+      nextRowZ -= speed * (1.35 - 0.6 * difficulty()) + 4;
     }
 
     // collisions
@@ -635,6 +652,14 @@ function update(dt: number) {
     }
     ui.score.textContent = score().toLocaleString();
     ui.gifts.textContent = String(gifts);
+    if (level() !== shownLevel) {
+      shownLevel = level();
+      ui.level.textContent = String(shownLevel);
+      ui.toast.textContent = `Level ${shownLevel} · faster!`;
+      ui.toast.classList.remove('show');
+      void ui.toast.offsetWidth;
+      ui.toast.classList.add('show');
+    }
   } else if (state === 'crashing') {
     crashT += dt;
     skater.rotation.x = Math.min(1.4, crashT * 5);
